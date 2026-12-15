@@ -1,6 +1,6 @@
 /* Cashflow service worker: lets the app open offline and receive bank files shared from other apps.
    Your transactions never pass through here; they stay in the page's own storage. */
-const VERSION = 'cashflow-8bd3b38800';
+const VERSION = 'cashflow-3665d825f7';
 const SHELL = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png', './maskable-512.png', './favicon.svg'];
 const SHARE = 'cashflow-share', FONTS = 'cashflow-fonts';
 

@@ -357,6 +357,20 @@ details ul{color:var(--mute);font-size:15px;padding-left:20px;margin:6px 0 0}
 .rule b{font-weight:700}
 @media(max-width:600px){.jump{display:none}.kpi{padding:14px}}
 .tabbar{display:none}
+.linkbox{margin-top:32px;padding:20px;border:1px solid var(--line);border-radius:20px;background:#fff}
+.linkbox h3{margin:0 0 6px}
+.lst{display:flex;align-items:flex-start;gap:8px;font-size:14px;color:var(--mute);margin:10px 0 0}
+.lst i{flex:none;width:9px;height:9px;border-radius:50%;background:var(--axis);margin-top:6px}
+.lst.on i{background:var(--in);box-shadow:0 0 0 4px var(--upbg)}
+.lst.wait i{background:#f2a600}
+.lst.bad i{background:var(--out)}
+.qrwrap{display:grid;grid-template-columns:auto minmax(0,1fr);gap:20px;align-items:center}
+.qr{width:200px;height:200px;border-radius:16px;border:1px solid var(--line);padding:8px;background:#fff}
+.qr svg{display:block;width:100%;height:100%}
+.code{white-space:nowrap;font:700 18px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em;color:var(--ink);word-break:break-all}
+.codein{width:100%;min-height:48px;font:700 18px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;padding:0 14px;border-radius:12px;border:1px solid #d5dae2}
+#scanV{width:100%;max-height:320px;border-radius:16px;background:#0f172a;object-fit:cover}
+@media(max-width:600px){.qrwrap{grid-template-columns:1fr;justify-items:center;text-align:center}}
 claude-header{padding-top:max(12px,env(safe-area-inset-top))}
 dialog.sm{width:min(500px,calc(100vw - 20px))}
 .ilist{display:grid;gap:12px;margin:0;padding-left:22px}
@@ -398,7 +412,7 @@ dialog.sm{width:min(500px,calc(100vw - 20px))}
       <div>
         <h1 id="title">Loading your money picture</h1>
         <p class="sub" id="sub"></p>
-        <p class="note" id="sampleNote" hidden>Sample data, generated for this demo. <button class="link" data-imp>Import your bank file</button> to see your own.</p>
+        <p class="note" id="sampleNote" hidden>Sample data, generated for this demo. <button class="link" data-imp>Import your bank file</button><span id="linkNote" hidden> or <button class="link" data-goto="linkBox">link your other device</button></span> to see your own.</p>
         <p class="note" id="revNote" hidden><button class="link" id="revJump"></button> · checking them keeps your numbers accurate.</p>
       </div>
       <div class="kpis" id="kpis"></div>
@@ -509,8 +523,9 @@ dialog.sm{width:min(500px,calc(100vw - 20px))}
         <div id="accts"></div>
         <p class="fine" id="saveNote"></p>
         <div class="actions"><button class="btn pri" data-imp>Import more</button><button class="btn ghost" id="copy">Copy all as CSV</button><button class="btn danger" id="wipe">Delete all data</button></div>
-        <h3 style="margin-top:28px">Move your data to another device</h3>
-        <p class="fine" style="margin:4px 0 10px">A backup is one file with your transactions, categories, rules and budgets. Save it here, open it in Cashflow on your phone or another computer, and everything comes over.</p>
+        <div class="linkbox" id="linkBox" hidden><h3>Same data on your phone and laptop</h3><div id="linkBody"></div></div>
+        <h3 style="margin-top:28px">Backups</h3>
+        <p class="fine" style="margin:4px 0 10px">A backup is one file with your transactions, categories, rules and budgets. Keep one somewhere safe, or open it in Cashflow on another device to copy everything over.</p>
         <div class="actions"><button class="btn ghost" id="bk">Save a backup</button><button class="btn ghost" id="rs">Restore a backup</button><input type="file" id="rsF" accept=".json,application/json" hidden></div>
         <div id="rulesBox" hidden style="margin-top:32px"><h3>Category rules</h3><p class="fine" style="margin:4px 0 6px">Made when you choose "Apply to all" or "Always" after changing a category. New imports follow them.</p><div id="rules"></div></div>
       </div>
@@ -542,6 +557,11 @@ dialog.sm{width:min(500px,calc(100vw - 20px))}
       <li><b>Computer:</b> in Chrome or Edge, click the install icon at the right end of the address bar.</li>
     </ol>
   </div>
+</dialog>
+
+<dialog id="linkDlg" class="sm" aria-labelledby="linkT">
+  <div class="dhd"><h2 id="linkT">Link a device</h2><button class="x" data-dclose aria-label="Close">×</button></div>
+  <div class="dbd" id="linkDB"></div>
 </dialog>
 
 <section id="empty" class="band" hidden><div class="wrap">
@@ -890,12 +910,12 @@ function makeSample(){
 
 /* ---------- state ---------- */
 const KEY='cashflow.v1',VKEY='cashflow.view.v1',CV=3;
-let S={tx:[],rules:{},sample:true,cur:'USD',nid:1,cv:CV,cc:null};
+let S={tx:[],rules:{},sample:true,cur:'USD',nid:1,cv:CV,cc:null,mod:0,gone:{}};
 const V=Object.assign({per:'1M',from:null,to:null,flow:'pace',acct:'',hz:12,ret:7,extra:0,off:[],on:[],cancel:[],iso:null},LS.get(VKEY,{}),{sort:'d',dir:-1,q:'',fc:'',ft:''});
 if(!['pace','bars'].includes(V.flow))V.flow='pace';
 let D=null,ANIM=false,SAVED=true,SHOWN=60,SPL=null,REVI=[],REVALL=false;
 const OPEN=new Set(),LW={},KP=[null,null,null,null];
-const mkTx=(r,acct)=>({id:S.nid++,d:r.d,a:r.a,desc:r.desc,m:merchantOf(r.desc),c:classify(r.desc,r.a,r.bank),acct:acct||'Account'});
+const mkTx=(r,acct)=>({id:S.nid++,d:r.d,a:r.a,desc:r.desc,m:merchantOf(r.desc),c:classify(r.desc,r.a,r.bank),acct:acct||'Account',e:Date.now()});
 /* card payments count as spending only when the card's own purchases aren't imported, so nothing is counted twice */
 function setCC(){CCON=S.cc!=null?!!S.cc:S.tx.some(t=>t.c===CCP&&t.a<0)&&!S.tx.some(t=>t.c===CCP&&t.a>0)}
 function loadSample(){S.sample=true;S.nid=1;S.cc=null;S.tx=makeSample().map(r=>mkTx(r,r.acct))}
@@ -910,7 +930,7 @@ function migrate(){
 }
 function load(){
   const s=LS.get(KEY,null);let fixed=0;
-  if(s&&typeof s==='object'){S.rules=s.rules||{};S.cur=s.cur||'USD';S.sample=s.sample!==false;S.nid=s.nid||1;S.tx=S.sample?[]:(Array.isArray(s.tx)?s.tx:[]);S.cv=s.cv||1;S.cc=s.cc??null;S.bud=s.bud&&typeof s.bud==='object'?s.bud:null}
+  if(s&&typeof s==='object'){S.rules=s.rules||{};S.cur=s.cur||'USD';S.sample=s.sample!==false;S.nid=s.nid||1;S.tx=S.sample?[]:(Array.isArray(s.tx)?s.tx:[]);S.cv=s.cv||1;S.cc=s.cc??null;S.bud=s.bud&&typeof s.bud==='object'?s.bud:null;S.mod=+s.mod||0;S.gone=s.gone&&typeof s.gone==='object'?s.gone:{}}
   setCur(S.cur);
   for(const t of S.tx)if(!CAT[t.c])t.c=t.a>=0?'Other income':'Other';
   S.tx.sort((a,b)=>a.d-b.d||a.id-b.id);
@@ -918,7 +938,33 @@ function load(){
   else if(S.cv<CV&&S.tx.length){fixed=migrate();save()}
   return fixed;
 }
-function save(){SAVED=LS.set(KEY,{v:1,cv:CV,rules:S.rules,cur:S.cur,sample:S.sample,nid:S.nid,cc:S.cc,bud:S.bud,tx:S.sample?[]:S.tx})}
+let SNAP=null,APPLYING=false;
+function save(){
+  if(!APPLYING)trackChanges();
+  SAVED=LS.set(KEY,{v:1,cv:CV,rules:S.rules,cur:S.cur,sample:S.sample,nid:S.nid,cc:S.cc,bud:S.bud,mod:S.mod||0,gone:S.gone||{},tx:S.sample?[]:S.tx});
+  if(!APPLYING&&typeof linkChanged==='function')linkChanged();
+}
+/* Every transaction gets a key that is the same on every device (date, amount, description, and which
+   copy it is when identical ones exist), so a linked phone and laptop can tell which rows are the same. */
+const normD=x=>String(x).toLowerCase().replace(/\s+/g,' ').trim();
+function keyed(list){
+  const logical=[],groups=new Map();
+  for(const t of list){if(t.sid!=null&&t.oa!=null){let g=groups.get(t.sid);if(!g){g={d:t.d,a:t.oa,desc:t.desc,o:t.sid,parts:[]};groups.set(t.sid,g);logical.push(g)}g.parts.push(t)}else logical.push({d:t.d,a:t.a,desc:t.desc,o:t.id,t})}
+  logical.sort((x,y)=>x.d-y.d||x.o-y.o);
+  const occ={},out=[];
+  for(const L of logical){const b=`${L.d}|${(+L.a).toFixed(2)}|${normD(L.desc)}`,n=occ[b]=(occ[b]??-1)+1,k=b+'#'+n;
+    if(L.parts)L.parts.sort((x,y)=>x.id-y.id).forEach((q,i)=>out.push([k+'~'+i,q]));else out.push([k,L.t])}
+  return out;
+}
+const sig=t=>JSON.stringify([t.d,t.a,t.desc,t.m,t.c,t.acct,t.u?1:0,t.r?1:0,t.oa??null]);
+const snapOf=list=>new Map(keyed(list).map(([k,t])=>[k,sig(t)]));
+// Stamp edited rows with the time, and remember rows that were removed, before each save.
+function trackChanges(){
+  if(S.sample){SNAP=null;return}
+  const now=Date.now(),cur=keyed(S.tx);S.gone=S.gone||{};
+  if(SNAP){const seen=new Set();for(const[k,t]of cur){seen.add(k);if(SNAP.get(k)!==sig(t))t.e=now}for(const k of SNAP.keys())if(!seen.has(k))S.gone[k]=now}
+  SNAP=new Map(cur.map(([k,t])=>[k,sig(t)]));S.mod=now;
+}
 const saveV=()=>LS.set(VKEY,{per:V.per,from:V.from,to:V.to,flow:V.flow,acct:V.acct,hz:V.hz,ret:V.ret,extra:V.extra,off:V.off,on:V.on,cancel:V.cancel,iso:V.iso});
 
 /* ---------- the numbers for the current view ---------- */
@@ -1357,10 +1403,11 @@ function renderTable(){
 function renderData(){
   const acc={};for(const t of S.tx){const o=acc[t.acct]||(acc[t.acct]={n:0,a:Infinity,b:-Infinity});o.n++;o.a=Math.min(o.a,t.d);o.b=Math.max(o.b,t.d)}
   $('#accts').innerHTML=Object.entries(acc).map(([k,o])=>`<div class="acc"><span><b>${esc(k)}</b><span class="dim"> · ${o.n} transactions</span></span><span class="dim">${fRange(o.a,o.b)}</span></div>`).join('');
-  $('#saveNote').textContent=S.sample?'This is generated sample data, rebuilt each visit. Importing a file replaces it.':SAVED?'Saved on this device only. To use it somewhere else, save a backup below.':'This browser blocked storage, so your data lasts only until you close the page.';
+  $('#saveNote').textContent=S.sample?'This is generated sample data, rebuilt each visit. Importing a file replaces it.':SAVED?(PWA&&LINK&&!LINK.pending?`Saved on this device and kept in sync with your ${LINK.other||'other device'}.`:PWA?'Saved on this device only. Link your phone or laptop below to share it.':'Saved on this device only. To use it somewhere else, save a backup below.'):'This browser blocked storage, so your data lasts only until you close the page.';
   $('#cur').value=S.cur;
   $('#bk').hidden=S.sample||!S.tx.length;
   renderRules();
+  linkUI();
 }
 
 /* ---------- budget & left to spend ---------- */
@@ -1615,7 +1662,8 @@ $('#wipe').addEventListener('click',e=>{
   const b=e.currentTarget;
   if(!b.classList.contains('armed')){b.classList.add('armed');b.textContent='Click again to delete everything';clearTimeout(ARM);ARM=setTimeout(()=>{b.classList.remove('armed');b.textContent='Delete all data'},4000);return}
   clearTimeout(ARM);b.classList.remove('armed');b.textContent='Delete all data';
-  S.tx=[];S.sample=false;S.rules={};S.cc=null;S.bud=null;save();renderAll(false);scrollTo({top:0});toast('All data deleted from this browser.');
+  if(LINK){linkStop();LINK=null;saveLink()}
+  S.tx=[];S.sample=false;S.rules={};S.cc=null;S.bud=null;S.gone={};S.mod=0;SNAP=null;save();renderAll(false);scrollTo({top:0});toast(`All data deleted from this ${PWA?'device':'browser'}.`);
 });
 $('#loadSample').addEventListener('click',()=>{loadSample();save();KP.fill(null);renderAll(true)});
 $('#impX').addEventListener('click',()=>dlg.close());
@@ -1719,7 +1767,7 @@ $('#instDlg').addEventListener('click',e=>{if(e.target.closest('[data-dclose]')|
 if(PWA){
   let BIP=null;
   const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
-  $('#privNote').textContent='Your files are read on this device and kept only in this app\'s storage on it. Nothing is uploaded anywhere, and there is no account. Backups are files you save yourself.';
+  $('#privNote').textContent='Your files are read on this device and kept only in this app\'s storage on it. Nothing is uploaded to a server and there is no account. If you link your phone and laptop, your data goes straight between them, encrypted.';
   $('#shareTip').hidden=false;
   if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
   addEventListener('beforeinstallprompt',e=>{e.preventDefault();BIP=e});
@@ -1727,8 +1775,192 @@ if(PWA){
   if(!standalone()){const b=$('#inst');b.hidden=false;b.onclick=async()=>{if(BIP){const p=BIP;BIP=null;p.prompt();try{const r=await p.userChoice;if(r.outcome==='accepted')b.hidden=true}catch(e){}}else openDlg($('#instDlg'))}}
 }
 
+/* ---------- link two devices: same data on phone and laptop ----------
+   The devices talk directly over an encrypted WebRTC connection. A free PeerJS server only introduces
+   them; on top of WebRTC's own encryption everything is sealed with a key that exists only in the link
+   code, so nothing in between can read it. Nothing is stored anywhere but on the two devices. */
+const LINKK='cashflow.link.v1';
+let LINK=LS.get(LINKK,null),PEER=null,CONN=null,LKEY=null,LROOM='',LST='off',LTIMER=0,LTICK=0,SENDT=0,SCAN=null,LFIRST=false,LRETRY=0;
+if(LINK&&(typeof LINK.secret!=='string'||!/^[A-Z2-9]{16}$/.test(LINK.secret)||!/^[ab]$/.test(LINK.role)))LINK=null;
+if(LINK&&LINK.pending){LINK=null;LS.set(LINKK,null)}
+const saveLink=()=>LS.set(LINKK,LINK);
+const devName=()=>{const u=navigator.userAgent;return/iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?(/Mobile/.test(u)?'Android phone':'Android tablet'):/Macintosh|Mac OS X/.test(u)?(navigator.maxTouchPoints>1?'iPad':'Mac'):/Windows/.test(u)?'Windows PC':/CrOS/.test(u)?'Chromebook':'computer'};
+const IS_PHONE=/Android|iPhone|iPod/.test(navigator.userAgent)||matchMedia('(pointer:coarse) and (max-width:700px)').matches;
+const otherName=()=>LINK&&LINK.other?LINK.other:IS_PHONE?'computer':'phone';
+const B32='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const newSecret=()=>[...crypto.getRandomValues(new Uint8Array(16))].map(b=>B32[b&31]).join('');
+const fmtCode=c=>c.match(/.{4}/g).join('-');
+const cleanCode=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const ago=ms=>{const s=(Date.now()-ms)/1000;return s<60?'just now':s<3600?`${Math.floor(s/60)} min ago`:s<86400?`${Math.floor(s/3600)} h ago`:(d=>fD(dn(d.getFullYear(),d.getMonth()+1,d.getDate()),1))(new Date(ms))};
+const loadScript=src=>new Promise((res,rej)=>{const sc=document.createElement('script');sc.src=src;sc.onload=res;sc.onerror=()=>rej(new Error('load '+src));document.head.append(sc)});
+const b64=u=>{let x='';for(let i=0;i<u.length;i+=0x8000)x+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(x)};
+const unb64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
+const sha=async x=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x)));
+async function derive(secret){const r=await sha('cashflow-room:'+secret);return{room:[...r.slice(0,12)].map(b=>b.toString(16).padStart(2,'0')).join(''),key:await crypto.subtle.importKey('raw',await sha('cashflow-key:'+secret),'AES-GCM',false,['encrypt','decrypt'])}}
+async function seal(o){const iv=crypto.getRandomValues(new Uint8Array(12)),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},LKEY,new TextEncoder().encode(JSON.stringify(o)))),all=new Uint8Array(12+ct.length);all.set(iv);all.set(ct,12);return b64(all)}
+async function unseal(x){const u=unb64(x);return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},LKEY,u.subarray(12))))}
+
+/* merging two devices' data: the same on both sides, so both end up identical */
+const cleanTx=l=>(Array.isArray(l)?l:[]).filter(t=>t&&typeof t==='object'&&Number.isFinite(t.d)&&Number.isFinite(t.a)&&typeof t.desc==='string').map(t=>{
+  const o={id:Number.isFinite(+t.id)?+t.id:0,d:t.d,a:t.a,desc:t.desc,m:typeof t.m==='string'&&t.m?t.m:t.desc,c:CAT[t.c]?t.c:(t.a>=0?'Other income':'Other'),acct:typeof t.acct==='string'&&t.acct?t.acct:'Account'};
+  if(t.u)o.u=1;if(t.r)o.r=1;if(Number.isFinite(t.e))o.e=t.e;if(t.sid!=null&&Number.isFinite(+t.sid)&&Number.isFinite(t.oa)){o.sid=+t.sid;o.oa=t.oa}return o});
+const cleanRules=r=>{const o={};if(r&&typeof r==='object')for(const k in r)if(typeof r[k]==='string'&&CAT[r[k]])o[k]=r[k];return o};
+const cleanState=x=>({sample:!!x.sample,tx:x.sample?[]:cleanTx(x.tx),rules:cleanRules(x.rules),cur:typeof x.cur==='string'?x.cur:'USD',cc:typeof x.cc==='boolean'?x.cc:null,bud:x.bud&&typeof x.bud==='object'?x.bud:null,mod:+x.mod||0,gone:x.gone&&typeof x.gone==='object'?x.gone:{}});
+const stateOf=()=>({sample:!!S.sample,tx:S.sample?[]:S.tx,rules:S.rules,cur:S.cur,cc:S.cc,bud:S.bud,mod:S.mod||0,gone:S.gone||{}});
+// An edited row beats an untouched one; otherwise the later change wins.
+const better=(x,y)=>{const ux=x.u?1:0,uy=y.u?1:0;if(ux!==uy)return ux>uy;const ex=x.e||0,ey=y.e||0;if(ex!==ey)return ex>ey;return sig(x)>sig(y)};
+function mergeStates(A,B){
+  const cut=Date.now()-400*864e5,gone={};
+  for(const g of[A.gone,B.gone])for(const k in g){const v=+g[k]||0;if(v>cut&&!(v<=gone[k]))gone[k]=v}
+  const pick=new Map();
+  for(const src of[A.tx,B.tx])for(const[k,t]of keyed(src)){if((gone[k]||0)>(t.e||0))continue;const c=pick.get(k);if(!c||better(t,c))pick.set(k,t)}
+  const ent=[...pick].sort((p,q)=>p[1].d-q[1].d||(p[0]<q[0]?-1:p[0]>q[0]?1:0)),N=ent.length,sids=new Map(),tx=[];
+  let id=0;for(const[k,t]of ent){const o={...t,id:++id};if(t.sid!=null){const b=k.slice(0,k.lastIndexOf('~'));if(!sids.has(b))sids.set(b,N+1+sids.size);o.sid=sids.get(b)}tx.push(o)}
+  const fa=JSON.stringify([A.cur,A.cc,A.bud]),fb=JSON.stringify([B.cur,B.cc,B.bud]),nw=A.mod>B.mod||(A.mod===B.mod&&fa>=fb)?A:B,ol=nw===A?B:A;
+  return{tx,rules:{...ol.rules,...nw.rules},cur:nw.cur||ol.cur,cc:nw.cc,bud:nw.bud,mod:Math.max(A.mod,B.mod),gone,nid:N+sids.size+1,sample:!tx.length&&A.sample&&B.sample};
+}
+const fpState=x=>JSON.stringify([keyed(x.tx).map(([k,t])=>k+sig(t)).sort(),x.rules,x.cur,x.cc,x.bud]);
+function applyMerged(M){
+  const mine=stateOf(),was=new Set(keyed(mine.tx).map(e=>e[0])),now=new Set(keyed(M.tx).map(e=>e[0]));
+  let added=0,removed=0;for(const k of now)if(!was.has(k))added++;for(const k of was)if(!now.has(k))removed++;
+  const changed=fpState(mine)!==fpState(M)||(S.sample&&M.tx.length>0),fromSample=S.sample&&M.tx.length>0;
+  APPLYING=true;
+  try{S.gone=M.gone;S.mod=M.mod;if(changed){S.tx=M.tx;S.rules=M.rules;S.cur=M.cur;S.cc=M.cc;S.bud=M.bud;S.nid=M.nid;S.sample=M.sample;S.cv=CV;setCur(S.cur)}save()}finally{APPLYING=false}
+  SNAP=S.sample?null:snapOf(S.tx);
+  if(changed){SPL=null;if(fromSample){SHOWN=60;KP.fill(null)}renderAll(fromSample)}
+  return{changed,added,removed};
+}
+
+/* connection */
+function linkStatus(st){LST=st;linkUI();linkDlgStatus()}
+async function linkStart(){
+  if(!PWA||!LINK)return;
+  if(!LTIMER)LTIMER=setInterval(()=>{LTICK++;if(!LINK||document.visibilityState!=='visible'||(CONN&&CONN.open))return;if(LINK.pending?LINK.role==='b':LTICK%5===0)linkTry()},4000);
+  try{if(!window.Peer)await loadScript('peerjs.min.js');const d=await derive(LINK.secret);LKEY=d.key;LROOM=d.room}catch(e){linkStatus('offline');return}
+  if(!LINK)return;
+  if(PEER&&!PEER.destroyed){if(PEER.disconnected){try{PEER.reconnect()}catch(e){}}else linkTry();return}
+  linkStatus('looking');
+  const p=PEER=new window.Peer(`cashflow-${LROOM}-${LINK.role}`,{debug:0});
+  p.on('open',()=>{if(PEER===p){LRETRY=0;linkTry()}});
+  p.on('connection',c=>{if(PEER===p)attach(c)});
+  p.on('disconnected',()=>{if(PEER===p&&!p.destroyed)setTimeout(()=>{if(PEER===p&&!p.destroyed&&p.disconnected)try{p.reconnect()}catch(e){}},3000)});
+  p.on('error',e=>{if(PEER!==p)return;const t=e&&e.type;
+    if(t==='peer-unavailable'){if(!(CONN&&CONN.open))linkStatus('away')}
+    else if(t==='unavailable-id'){try{p.destroy()}catch(x){}PEER=null;if(++LRETRY<=6){linkStatus('looking');setTimeout(linkStart,5000)}else linkStatus('dup')}
+    else if(['network','server-error','socket-error','socket-closed','browser-incompatible'].includes(t))linkStatus(t==='browser-incompatible'?'error':'offline');
+    else linkStatus('error')});
+}
+function linkTry(){
+  if(!LINK||!PEER||PEER.destroyed||PEER.disconnected||!PEER.open)return;
+  if(CONN&&CONN.open){sendState(true);return}
+  attach(PEER.connect(`cashflow-${LROOM}-${LINK.role==='a'?'b':'a'}`,{reliable:true,serialization:'raw',metadata:{from:LINK.role}}));
+}
+function linkStop(){clearInterval(LTIMER);LTIMER=0;clearTimeout(SENDT);try{CONN&&CONN.close()}catch(e){}CONN=null;try{PEER&&PEER.destroy()}catch(e){}PEER=null;LST='off'}
+function attach(c){
+  if(!c)return;
+  c.on('open',()=>{
+    if(CONN&&CONN!==c&&CONN.open){const fromA=x=>!!(x.metadata&&x.metadata.from==='a');if(!(fromA(c)&&!fromA(CONN))){try{c.close()}catch(e){}return}try{CONN.close()}catch(e){}}
+    CONN=c;linkStatus('on');lsend({t:'hi',v:1,dev:devName()});sendState(true);
+  });
+  c.on('data',d=>{if(c===CONN&&typeof d==='string')lrecv(d)});
+  c.on('close',()=>{if(CONN===c){CONN=null;if(LINK)linkStatus('away')}});
+  c.on('error',()=>{});
+}
+async function lsend(o){if(!CONN||!CONN.open||!LKEY)return;const c=CONN,x=await seal(o),id=Math.random().toString(36).slice(2,10),n=Math.max(1,Math.ceil(x.length/15000));for(let i=0;i<n;i++){if(!c.open)return;c.send(JSON.stringify({m:id,i,n,p:x.slice(i*15000,(i+1)*15000)}))}}
+const PARTS=new Map();
+async function lrecv(raw){
+  let o;try{o=JSON.parse(raw)}catch(e){return}
+  if(!o||typeof o.m!=='string'||!(o.n>0&&o.n<5000)||!(o.i>=0&&o.i<o.n)||typeof o.p!=='string')return;
+  let b=PARTS.get(o.m);if(!b){if(PARTS.size>20)PARTS.clear();b={n:o.n,got:0,p:[]};PARTS.set(o.m,b)}
+  if(b.p[o.i]==null){b.p[o.i]=o.p;b.got++}if(b.got<b.n)return;PARTS.delete(o.m);
+  let m;try{m=await unseal(b.p.join(''))}catch(e){linkStatus('bad');return}
+  onMsg(m);
+}
+function sendState(now){clearTimeout(SENDT);SENDT=setTimeout(()=>lsend({t:'state',s:stateOf()}),now?0:1200)}
+function linkChanged(){if(LINK&&CONN&&CONN.open)sendState(false)}
+function onMsg(m){
+  if(!m||typeof m!=='object'||!LINK)return;
+  if(m.t==='bye'){const o=LINK.other;linkStop();LINK=null;saveLink();renderData();toast(`Your ${o||'other device'} unlinked. Each device keeps its own copy.`);return}
+  if(m.t==='hi'){LINK.other=String(m.dev||'device').replace(/[^\w .-]/g,'').slice(0,30)||'device';LINK.pending=false;saveLink();renderData();linkDlgStatus();return}
+  if(m.t==='state'&&m.s&&typeof m.s==='object'){
+    LINK.pending=false;
+    const r=applyMerged(mergeStates(cleanState(stateOf()),cleanState(m.s)));
+    LINK.last=Date.now();saveLink();renderData();
+    if(LFIRST){LFIRST=false;if($('#linkDlg').open)$('#linkDlg').close();toast(`Linked with your ${otherName()}. ${S.sample?'Import a bank file on either device and it shows up on both.':`Both now have the same ${S.tx.length.toLocaleString('en-US')} transactions.`}`)}
+    else if(r.changed&&(r.added||r.removed))toast(`Synced with your ${LINK.other}: ${r.added?`${r.added} new`:''}${r.added&&r.removed?', ':''}${r.removed?`${r.removed} removed`:''}.`);
+  }
+}
+
+/* link UI */
+const STXT={looking:()=>`Looking for your ${otherName()}…`,on:()=>`Connected to your ${otherName()}. Changes sync right away.`,away:()=>`Your ${otherName()} isn't open right now. Open Cashflow on both and they catch up.`,offline:()=>'Can\'t reach the internet, so syncing is paused.',dup:()=>'Cashflow is open in another tab or window on this device, so syncing runs there.',bad:()=>'The other device sent something this one can\'t read. Unlink and link again.',error:()=>'Syncing hit a problem. It will keep trying.',off:()=>'Not connected.'};
+const SCLS={on:'on',looking:'wait',away:'',offline:'bad',dup:'',bad:'bad',error:'bad',off:''};
+function linkUI(){
+  const box=$('#linkBox');if(!box)return;box.hidden=!PWA;$('#linkNote').hidden=!PWA;if(!PWA)return;
+  const body=$('#linkBody');
+  if(!LINK||LINK.pending){
+    const show=`<button class="btn ${IS_PHONE?'ghost':'pri'}" data-lshow>Show a link code</button>`,join=`<button class="btn ${IS_PHONE?'pri':'ghost'}" data-ljoin>Scan or enter a code</button>`;
+    body.innerHTML=`<p class="fine" style="margin:0 0 14px">Link this ${IS_PHONE?'phone':'computer'} with your ${IS_PHONE?'laptop':'phone'} and both keep the same transactions, categories and budgets. Import on your laptop, check it on your phone. The data goes straight between your devices, encrypted, with no account and no copy on a server.</p><div class="actions">${IS_PHONE?join+show:show+join}</div>`;
+    return;
+  }
+  body.innerHTML=`<p style="margin:0"><b>Linked with your ${esc(LINK.other||'other device')}</b><span class="dim">${LINK.last?` · last synced ${esc(ago(LINK.last))}`:''}</span></p><p class="lst ${SCLS[LST]||''}"><i></i><span>${esc((STXT[LST]||STXT.off)())}</span></p><div class="actions" style="margin-top:14px"><button class="btn ghost" data-lsync>Sync now</button><button class="btn ghost" data-lunlink>Unlink</button></div>`;
+}
+function linkDlgStatus(){
+  const el=$('#linkMsg');if(!el||!LINK)return;
+  let t,c;
+  if(!LINK.pending){t=`Linked with your ${LINK.other}. Syncing…`;c='on'}
+  else if(LINK.role==='a'){t=LST==='offline'?STXT.offline():LST==='dup'?STXT.dup():'Waiting for your other device…';c=LST==='offline'?'bad':'wait'}
+  else{t=LST==='offline'?STXT.offline():LST==='away'?'Can\'t find the other device yet. Make sure Cashflow is open there, showing this code. Still trying…':'Connecting…';c=LST==='offline'?'bad':'wait'}
+  el.className='lst '+c;el.innerHTML=`<i></i><span>${esc(t)}</span>`;
+}
+async function showCode(){
+  linkStop();LINK={secret:newSecret(),role:'a',pending:true};LFIRST=true;saveLink();
+  const url=`${location.origin}${location.pathname}#link=${LINK.secret}`;
+  $('#linkT').textContent='Link your phone';
+  $('#linkDB').innerHTML=`<div class="qrwrap"><div class="qr" id="qrBox" aria-label="Link code as a QR code" role="img"></div><div><p style="margin:0 0 8px"><b>On your phone, point the camera at this code.</b> Or open Cashflow there, go to <b>Your data</b>, tap <b>Scan or enter a code</b> and type:</p><p class="code">${fmtCode(LINK.secret)}</p></div></div><p class="lst wait" id="linkMsg"><i></i><span>Getting ready…</span></p><p class="fine" style="margin:0">Keep this open until your phone says it's linked. Anyone with this code could link to your data, so only use it on your own devices.</p>`;
+  openDlg($('#linkDlg'));
+  try{if(!window.qrcode)await loadScript('qrcode.min.js');const q=window.qrcode(0,'M');q.addData(url);q.make();$('#qrBox').innerHTML=q.createSvgTag({cellSize:4,margin:2,scalable:true})}catch(e){$('#qrBox').textContent='Type the code instead.'}
+  linkStart();
+}
+function openJoin(){
+  $('#linkT').textContent='Link with your other device';
+  const canScan='BarcodeDetector' in window&&!!navigator.mediaDevices?.getUserMedia;
+  $('#linkDB').innerHTML=`<p style="margin:0">On your other device, open Cashflow, go to <b>Your data</b> and pick <b>Show a link code</b>. Then ${canScan?'scan it or ':''}type the code here.</p>${canScan?'<button class="btn pri" data-lscan>Scan the QR code</button><video id="scanV" playsinline muted hidden></video>':''}<form id="joinF" style="display:grid;gap:10px"><input class="codein" id="joinC" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" aria-label="Link code"><button class="btn ${canScan?'ghost':'pri'}">Link</button></form><p class="lst" id="joinMsg" hidden></p>`;
+  openDlg($('#linkDlg'));
+}
+function joinLink(code){
+  const c=cleanCode(code);
+  if(!/^[A-Z2-9]{16}$/.test(c)){const m=$('#joinMsg');if(m){m.hidden=false;m.className='lst bad';m.innerHTML='<i></i><span>That code should be 16 letters and numbers, like ABCD-EFGH-JKLM-NPQR.</span>'}return}
+  if(LINK&&!LINK.pending&&LINK.secret===c){toast(`Already linked with your ${LINK.other}.`);return}
+  scanStop();linkStop();LINK={secret:c,role:'b',pending:true};LFIRST=true;saveLink();
+  $('#linkT').textContent='Linking…';
+  $('#linkDB').innerHTML=`<p class="lst wait" id="linkMsg"><i></i><span>Connecting…</span></p><p class="fine" style="margin:0">Keep Cashflow open on both devices for a moment.</p>`;
+  if(!$('#linkDlg').open)openDlg($('#linkDlg'));
+  linkStart();
+}
+async function scanStart(){
+  const v=$('#scanV'),msg=$('#joinMsg');let st;
+  try{st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false})}catch(e){msg.hidden=false;msg.className='lst bad';msg.innerHTML='<i></i><span>The camera isn\'t available. Type the code instead.</span>';return}
+  v.srcObject=st;v.hidden=false;try{await v.play()}catch(e){}
+  let bd;try{bd=new BarcodeDetector({formats:['qr_code']})}catch(e){st.getTracks().forEach(t=>t.stop());v.hidden=true;return}
+  SCAN={st,on:true};
+  const tick=async()=>{if(!SCAN||!SCAN.on)return;try{for(const r of await bd.detect(v)){const m=String(r.rawValue||'').match(/#link=([A-Za-z0-9-]{16,24})/);if(m){joinLink(m[1]);return}}}catch(e){}setTimeout(tick,250)};tick();
+}
+function scanStop(){if(SCAN){SCAN.on=false;SCAN.st.getTracks().forEach(t=>t.stop());SCAN=null}const v=$('#scanV');if(v)v.hidden=true}
+async function unlink(){const o=LINK&&LINK.other;if(CONN&&CONN.open){try{await lsend({t:'bye'});await new Promise(r=>setTimeout(r,400))}catch(e){}}linkStop();LINK=null;saveLink();renderData();toast(`Unlinked${o?` from your ${o}`:''}. Each device keeps its own copy.`)}
+$('#linkBody').addEventListener('click',e=>{
+  if(e.target.closest('[data-lshow]'))showCode();
+  else if(e.target.closest('[data-ljoin]'))openJoin();
+  else if(e.target.closest('[data-lsync]')){if(!PEER||PEER.destroyed)linkStart();else if(CONN&&CONN.open)sendState(true);else{linkStatus('looking');linkTry()}}
+  else if(e.target.closest('[data-lunlink]'))unlink();
+});
+$('#linkDlg').addEventListener('click',e=>{if(e.target.closest('[data-dclose]')||e.target===e.currentTarget)e.currentTarget.close();else if(e.target.closest('[data-lscan]')){e.target.closest('[data-lscan]').hidden=true;scanStart()}});
+$('#linkDlg').addEventListener('submit',e=>{if(e.target.id!=='joinF')return;e.preventDefault();joinLink($('#joinC').value)});
+$('#linkDlg').addEventListener('close',()=>{scanStop();if(LINK&&LINK.pending){linkStop();LINK=null;saveLink();linkUI()}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&LINK&&!LINK.pending){if(!PEER||PEER.destroyed)linkStart();else if(!(CONN&&CONN.open))linkTry();linkUI()}});
+
 /* ---------- start ---------- */
 const fixedN=load();
+SNAP=S.sample?null:snapOf(S.tx);
 renderAll(true);
 syncTab();
 if(PWA){const q=new URLSearchParams(location.search);
@@ -1737,6 +1969,8 @@ if(PWA){const q=new URLSearchParams(location.search);
   else if(q.has('import'))openImp();
   if(q.has('shared')||q.has('import'))history.replaceState(null,'',location.pathname+location.hash);
 }
+const linkHash=()=>{const lm=location.hash.match(/^#link=([A-Za-z0-9-]{16,24})$/);if(!lm)return false;history.replaceState(null,'',location.pathname+location.search);joinLink(lm[1]);return true};
+if(PWA){addEventListener('hashchange',linkHash);if(!linkHash()&&LINK)linkStart()}
 if(fixedN)toast(`Re-sorted ${fixedN} transactions: e-transfers now count as money in and out, and credit card payments have their own category.`);
 (async()=>{try{const s=await window.claude?.use?.('sample');if(s){SAMPLE=s;$('#asksec').hidden=false}}catch(e){}})();
 (async()=>{try{const d=await window.claude?.use?.('desktop');if(!d||d.fs||!d.install)return;const st=await d.install.state();const b=$('#inst');
