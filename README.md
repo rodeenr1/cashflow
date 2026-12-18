@@ -26,4 +26,14 @@ Open the site on your phone, then:
 
 Once installed it works offline, and you can share a downloaded bank file to Cashflow from the Share menu.
 
+## Source code
+
+The whole app is one file, [`_source/index.html`](_source/index.html). The files in the repository root are the website copy that GitHub Pages serves. To change the app:
+
+1. Edit `_source/index.html`.
+2. Run `python3 _source/build.py`. It writes the root `index.html` and `sw.js`, and stamps `sw.js` with a new version so installed apps update.
+3. Commit `_source/index.html` together with the rebuilt `index.html` and `sw.js`.
+
+`_source/make_icons.py` redraws the icons. GitHub Pages skips folders whose names start with an underscore, so `_source` isn't served on the website.
+
 This is not financial advice.
