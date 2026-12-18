@@ -379,6 +379,17 @@ dialog.sm{width:min(500px,calc(100vw - 20px))}
 }
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--grid)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start!important}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;white-space:normal;color:var(--dim);font-size:13px}.stack td:empty{display:none}.stack .sprow td{padding:0!important}.stack .sprow td::before{display:none}}
+#mobileSort{display:none}
+.resultBar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.resultBar .tsum{margin:0;line-height:1.6}
+#saveAlert{position:sticky;top:65px;z-index:14;background:var(--downbg);color:var(--down);padding-block:12px}
+@media(max-width:600px){
+  .tf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .tf>*{min-width:0;width:100%}
+  #q{grid-column:1/-1}
+  #mobileSort{display:block}
+  .resultBar .tsum{flex-basis:100%}
+}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -398,6 +409,7 @@ dialog.sm{width:min(500px,calc(100vw - 20px))}
   <nav class="jump" aria-label="Sections"><a href="#budget">Budget</a><a href="#categories">Categories</a><a href="#recurring">Recurring</a><a href="#calendar">Calendar</a><a href="#outlook">Outlook</a><a href="#savings">Savings</a><a href="#transactions">Transactions</a></nav>
 </div></div>
 
+<div id="saveAlert" role="alert" hidden><div class="wrap">Changes couldn’t be saved on this device. Save a backup before closing this page. <button class="link" id="rescue">Save a backup</button></div></div>
 <main id="app">
   <section class="band" id="top"><div class="wrap">
     <div class="hgrid">
@@ -501,9 +513,15 @@ dialog.sm{width:min(500px,calc(100vw - 20px))}
       <input type="search" id="q" placeholder="Search merchant, description or amount" aria-label="Search transactions">
       <select id="fc" aria-label="Category filter"></select>
       <select id="ft" aria-label="Direction filter"><option value="">In and out</option><option value="out">Money out</option><option value="in">Money in</option></select>
+      <select id="mobileSort" aria-label="Sort transactions">
+        <option value="d-1">Newest first</option><option value="d1">Oldest first</option>
+        <option value="a1">Lowest amount first</option><option value="a-1">Highest amount first</option>
+        <option value="m1">Merchant A–Z</option><option value="m-1">Merchant Z–A</option>
+        <option value="c1">Category A–Z</option><option value="c-1">Category Z–A</option>
+      </select>
       <button class="btn ghost" id="clr">Clear</button>
     </div>
-    <p class="tsum" id="tsum"></p>
+    <div class="resultBar"><p class="tsum" id="tsum" role="status"></p><button class="btn ghost" id="exportCsv" title="Download all matching rows, including those below Show more">Export CSV</button></div>
     <table class="stack" id="txt"><thead><tr><th><button data-s="d">Date</button></th><th><button data-s="m">Merchant</button></th><th><button data-s="c">Category</button></th><th><button data-s="a">Amount</button></th></tr></thead><tbody id="tb"></tbody></table>
     <div class="more"><button class="btn" id="more" hidden>Show more</button></div>
   </div></section>
@@ -934,6 +952,7 @@ let SNAP=null,APPLYING=false;
 function save(){
   if(!APPLYING)trackChanges();
   SAVED=LS.set(KEY,{v:1,cv:CV,rules:S.rules,cur:S.cur,sample:S.sample,nid:S.nid,cc:S.cc,bud:S.bud,mod:S.mod||0,gone:S.gone||{},tx:S.sample?[]:S.tx});
+  $('#saveAlert').hidden=SAVED||S.sample||!S.tx.length;
   if(!APPLYING&&typeof linkChanged==='function')linkChanged();
 }
 /* Every transaction gets a key that is the same on every device (date, amount, description, and which
@@ -1377,13 +1396,46 @@ function syncTF(){
   const used=[...new Set(D.cur.map(t=>t.c))];if(V.fc&&!used.includes(V.fc))used.push(V.fc);
   $('#fc').innerHTML=`<option value="">All categories</option>`+CATS.filter(c=>used.includes(c.n)).map(c=>`<option ${c.n===V.fc?'selected':''}>${esc(c.n)}</option>`).join('');
 }
-function renderTable(){
+function matchingRows(){
   const q=V.q.trim().toLowerCase();
   const l=D.cur.filter(t=>(!V.fc||t.c===V.fc)&&(!V.ft||(V.ft==='in'?t.a>0:t.a<0))&&(!q||t.m.toLowerCase().includes(q)||t.desc.toLowerCase().includes(q)||t.c.toLowerCase().includes(q)||Math.abs(t.a).toFixed(2).includes(q)));
   const k=V.sort,dir=V.dir;
   l.sort((a,b)=>((k==='d'?a.d-b.d:k==='a'?a.a-b.a:k==='m'?a.m.localeCompare(b.m):a.c.localeCompare(b.c))||a.id-b.id)*dir);
-  let i=0,o=0;for(const t of l){if(t.a>0)i+=t.a;else o-=t.a}
-  $('#tsum').textContent=`${l.length} transaction${l.length===1?'':'s'} · money in ${m0(i)} · money out ${m0(o)}`;
+  return l;
+}
+function csvText(value){
+  const raw=String(value??'');
+  const safe=/^\s*[=+@\-＝＋＠－]|^[\t\r\n]/.test(raw)?"'"+raw:raw;
+  return '"'+safe.replace(/"/g,'""')+'"';
+}
+function exportCsv(){
+  const rows=matchingRows();
+  if(!rows.length)return;
+  const lines=['Date,Merchant,Description,Account,Category,Amount,Currency,Dashboard group,Split'];
+  for(const t of rows){
+    const group={in:'Income',out:'Spending',x:'Excluded'}[cg(t.c)];
+    lines.push([iso(t.d),...[t.m,t.desc,t.acct,t.c].map(csvText),t.a.toFixed(2),csvText(S.cur),group,t.sid!=null?'Yes':'No'].join(','));
+  }
+  const blob=new Blob(['\uFEFF',lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='cashflow-'+iso(D.from)+'-to-'+iso(D.to)+'.csv';
+  document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+  toast('Exported '+rows.length+' rows. Keep this CSV private. Use Save a backup to restore Cashflow later.');
+}
+function renderTable(){
+  const l=matchingRows(),k=V.sort,dir=V.dir;
+  $('#mobileSort').value=k+dir;
+  $('#exportCsv').disabled=!l.length;
+  let income=0,spending=0,excluded=0;
+  for(const t of l){
+    const g=cg(t.c);
+    if(g==='in')income+=val(t);
+    else if(g==='out')spending+=val(t);
+    else excluded++;
+  }
+  $('#tsum').textContent=l.length+' of '+D.cur.length+' transactions · Income '+m2(income)+' · Spending '+m2(spending)+' · Net '+m2(r2(income-spending))+(excluded?' · '+excluded+' excluded from totals':'');
   const multi=new Set(S.tx.map(t=>t.acct)).size>1;
   $('#tb').innerHTML=l.slice(0,SHOWN).map(t=>`<tr data-id="${t.id}"><td class="d">${fD(t.d,D.multiYear)}</td><td><div class="mc">${icon(t.c,1)}<span><span class="m">${esc(t.m)}</span><span class="ds">${esc(t.desc)}${multi?' · '+esc(t.acct):''}</span></span></div></td><td><div class="ccell"><select aria-label="Category for ${esc(t.m)}">${selC(t.c)}</select>${t.sid?`<button class="sbtn" data-unsplit>Split from ${m2(t.oa)} · Undo split</button>`:`<button class="sbtn" data-split aria-label="Split ${esc(t.m)} across categories">Split</button>`}</div></td><td class="amt${t.a>0?' pos':''}">${t.a>0?'+':''}${m2(t.a)}</td></tr>`+(SPL&&SPL.id===t.id?splitHTML(t):'')).join('')||`<tr><td colspan="4" class="dim">No transactions match.</td></tr>`;
   if(SPL&&$('#splRem'))splitStatus();
@@ -1563,6 +1615,7 @@ function renderPend(){
 }
 function doImport(){
   const replace=S.sample||$('#replace').checked;
+  if(replace&&!S.sample&&S.tx.length&&!confirm('Replace all '+S.tx.length+' current transactions with this import? This can affect linked devices. Cancel to keep your data.'))return;
   if(S.sample)S.bud=null;
   if(replace){S.tx=[];S.sample=false;S.nid=1;S.cc=null}
   const key=r=>`${r.d}|${r.a.toFixed(2)}|${r.desc.toLowerCase().replace(/\s+/g,' ').trim()}`,kc={};
@@ -1570,7 +1623,7 @@ function doImport(){
   let add=0,dup=0;
   for(const p of PEND){const{out}=materialize(p),fresh={};for(const r of out){const k=key(r);if(kc[k]>0){kc[k]--;dup++;continue}S.tx.push(mkTx(r,(p.acct||'').trim()||'Account'));fresh[k]=(fresh[k]||0)+1;add++}for(const k in fresh)kc[k]=(kc[k]||0)+fresh[k]}
   S.tx.sort((a,b)=>a.d-b.d||a.id-b.id);S.cv=CV;
-  save();dlg.close();V.acct='';V.fc='';V.q='';OPEN.clear();SHOWN=60;KP.fill(null);
+  save();dlg.close();SPL=null;V.acct='';V.fc='';V.q='';V.ft='';OPEN.clear();SHOWN=60;KP.fill(null);
   if(V.per==='Custom')V.per='1M';
   renderAll(true);scrollTo({top:0});
   toast(`Imported ${add.toLocaleString('en-US')} transactions${dup?`, skipped ${dup} already here`:''}.`);
@@ -1618,8 +1671,13 @@ $('#revs').addEventListener('click',e=>{
 $('#revs').addEventListener('change',e=>{const s=e.target.closest('[data-rc]');if(!s)return;const x=REVI[+s.closest('[data-ri]').dataset.ri];if(x)setCat(x.t,s.value)});
 $('#revAll').addEventListener('click',()=>{const ch=[];for(const x of REVI)for(const t of[x.t,x.u])if(t&&!t.r){t.r=1;ch.push(t)}commit();toast(`Marked ${ch.length} as reviewed.`,[['Undo',()=>{ch.forEach(t=>t.r=0);commit()}]])});
 $('#rules').addEventListener('click',e=>{const b=e.target.closest('[data-rule]');if(!b)return;const k=b.dataset.rule,c=S.rules[k];delete S.rules[k];save();renderRules();toast('Rule removed. Past transactions keep their category.',[['Undo',()=>{S.rules[k]=c;save();renderRules()}]])});
+$('#mobileSort').onchange=e=>{
+  const sort=e.target.value;
+  V.sort=sort[0];V.dir=Number(sort.slice(1));SHOWN=60;renderTable();
+};
+$('#exportCsv').onclick=exportCsv;
 let QT;
-$('#q').addEventListener('input',e=>{clearTimeout(QT);QT=setTimeout(()=>{V.q=e.target.value;SHOWN=60;renderTable()},120)});
+$('#q').addEventListener('input',e=>{clearTimeout(QT);V.q=e.target.value;SHOWN=60;$('#exportCsv').disabled=true;QT=setTimeout(renderTable,120)});
 $('#fc').addEventListener('change',e=>{V.fc=e.target.value;SHOWN=60;renderTable()});
 $('#ft').addEventListener('change',e=>{V.ft=e.target.value;SHOWN=60;renderTable()});
 $('#clr').addEventListener('click',()=>{V.q='';V.fc='';V.ft='';SHOWN=60;syncTF();renderTable()});
@@ -1645,8 +1703,9 @@ $('#tb').addEventListener('click',e=>{
 });
 $('#cur').addEventListener('change',e=>{S.cur=e.target.value;setCur(S.cur);save();renderAll(false)});
 $('#copy').addEventListener('click',async()=>{
-  const q=v=>/[",\n]/.test(v)?`"${String(v).replace(/"/g,'""')}"`:String(v);
-  const csv=[['Date','Merchant','Description','Category','Amount','Account'],...S.tx.map(t=>[iso(t.d),t.m,t.desc,t.c,t.a.toFixed(2),t.acct])].map(r=>r.map(q).join(',')).join('\n');
+  const csv=['Date,Merchant,Description,Category,Amount,Account',...S.tx.map(t=>
+    [iso(t.d),csvText(t.m),csvText(t.desc),csvText(t.c),t.a.toFixed(2),csvText(t.acct)].join(',')
+  )].join('\r\n');
   try{await navigator.clipboard.writeText(csv);toast(`Copied ${S.tx.length.toLocaleString('en-US')} rows as CSV.`)}catch(e){toast('The browser blocked copying here.')}
 });
 let ARM;
@@ -1655,7 +1714,7 @@ $('#wipe').addEventListener('click',e=>{
   if(!b.classList.contains('armed')){b.classList.add('armed');b.textContent='Click again to delete everything';clearTimeout(ARM);ARM=setTimeout(()=>{b.classList.remove('armed');b.textContent='Delete all data'},4000);return}
   clearTimeout(ARM);b.classList.remove('armed');b.textContent='Delete all data';
   if(LINK){linkBye().catch(()=>{});linkStop();LINK=null;saveLink()}
-  S.tx=[];S.sample=false;S.rules={};S.cc=null;S.bud=null;S.gone={};S.mod=0;SNAP=null;save();renderAll(false);scrollTo({top:0});toast(`All data deleted from this ${PWA?'device':'browser'}.`);
+  S.tx=[];S.sample=false;S.rules={};S.cc=null;S.bud=null;S.gone={};S.mod=0;SNAP=null;save();renderAll(false);scrollTo({top:0});toast(SAVED?`All data deleted from this ${PWA?'device':'browser'}.`:'Could not confirm deletion from storage. Clear site data in your browser settings.');
 });
 $('#loadSample').addEventListener('click',()=>{loadSample();save();KP.fill(null);renderAll(true)});
 $('#impX').addEventListener('click',()=>dlg.close());
@@ -1743,11 +1802,16 @@ function restoreBackup(o,name){
     const x={...t,m:typeof t.m==='string'&&t.m?t.m:t.desc,c:typeof t.c==='string'?t.c:'',acct:typeof t.acct==='string'&&t.acct?t.acct:'Account'};tx.push(x);if(Number.isFinite(x.id))top=Math.max(top,x.id)}
   if(!tx.length){toast(`${name} has no transactions in it.`);return}
   for(const t of tx)if(!Number.isFinite(t.id))t.id=++top;
+  if(tx.length!==o.tx.length){toast('Some backup rows are invalid. Nothing was replaced.');return}
+  if(!S.sample&&S.tx.length&&!confirm('Restore '+tx.length+' transactions from '+name+'? This replaces your '+S.tx.length+' current transactions, rules and budgets on this device.'))return;
   const prev=LS.get(KEY,null),pc=S.cur;
   if(!LS.set(KEY,{v:1,cv:Number.isFinite(o.cv)?o.cv:1,rules:o.rules&&typeof o.rules==='object'?o.rules:{},cur:typeof o.cur==='string'?o.cur:S.cur,sample:false,nid:Math.max(o.nid|0,top+1),cc:typeof o.cc==='boolean'?o.cc:null,bud:o.bud&&typeof o.bud==='object'?o.bud:null,tx})){toast('There is not enough storage space on this device to restore it.');return}
+  SAVED=true;$('#saveAlert').hidden=true;
+  SPL=null;V.acct=V.q=V.fc=V.ft='';if(V.per==='Custom')V.per='1M';
   load();SHOWN=60;renderAll(true);scrollTo({top:0});
   toast(`Restored ${tx.length} transactions from ${name}.`,[['Undo',()=>{LS.set(KEY,prev||{v:1,sample:true,rules:{},cur:pc});load();renderAll(true)}]]);
 }
+$('#rescue').addEventListener('click',saveBackup);
 $('#bk').addEventListener('click',saveBackup);
 $('#rs').addEventListener('click',()=>$('#rsF').click());
 $('#rsF').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;let o=null;try{o=JSON.parse(await f.text())}catch(err){}if(isBackup(o))restoreBackup(o,f.name);else toast(`${f.name} isn't a Cashflow backup.`)});

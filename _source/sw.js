@@ -1,7 +1,7 @@
 /* Cashflow service worker: lets the app open offline and receive bank files shared from other apps.
    Your transactions never pass through here; they stay in the page's own storage. */
 const VERSION = 'cashflow-__BUILD__';
-const SHELL = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png', './maskable-512.png', './favicon.svg'];
+const SHELL = ['./', './qrcode.min.js', './favicon-32.png', './apple-touch-icon.png', './maskable-192.png', './manifest.webmanifest', './icon-192.png', './icon-512.png', './maskable-512.png', './favicon.svg'];
 const SHARE = 'cashflow-share', FONTS = 'cashflow-fonts';
 
 self.addEventListener('install', e => {
@@ -10,7 +10,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== SHARE && k !== FONTS).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k !== VERSION && /^cashflow-[0-9a-f]{10}$/.test(k)).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -28,7 +28,8 @@ self.addEventListener('fetch', e => {
       const cache = await caches.open(VERSION);
       try {
         const res = await Promise.race([fetch(req), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 4000))]);
-        if (res.ok) cache.put('./', res.clone());
+        if (res.ok && !res.redirected && url.pathname === new URL(self.registration.scope).pathname) cache.put('./', res.clone()).catch(() => {});
+        if (res.status >= 500) return (await cache.match('./')) || res;
         return res;
       } catch (err) {
         return (await cache.match('./')) || Response.error();
