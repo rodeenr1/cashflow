@@ -1662,7 +1662,7 @@ $('#wipe').addEventListener('click',e=>{
   const b=e.currentTarget;
   if(!b.classList.contains('armed')){b.classList.add('armed');b.textContent='Click again to delete everything';clearTimeout(ARM);ARM=setTimeout(()=>{b.classList.remove('armed');b.textContent='Delete all data'},4000);return}
   clearTimeout(ARM);b.classList.remove('armed');b.textContent='Delete all data';
-  if(LINK){linkStop();LINK=null;saveLink()}
+  if(LINK){linkBye().catch(()=>{});linkStop();LINK=null;saveLink()}
   S.tx=[];S.sample=false;S.rules={};S.cc=null;S.bud=null;S.gone={};S.mod=0;SNAP=null;save();renderAll(false);scrollTo({top:0});toast(`All data deleted from this ${PWA?'device':'browser'}.`);
 });
 $('#loadSample').addEventListener('click',()=>{loadSample();save();KP.fill(null);renderAll(true)});
@@ -1767,7 +1767,7 @@ $('#instDlg').addEventListener('click',e=>{if(e.target.closest('[data-dclose]')|
 if(PWA){
   let BIP=null;
   const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
-  $('#privNote').textContent='Your files are read on this device and kept only in this app\'s storage on it. Nothing is uploaded to a server and there is no account. If you link your phone and laptop, your data goes straight between them, encrypted.';
+  $('#privNote').textContent='Your files are read on this device and kept only in this app\'s storage on it. There is no account. If you link your phone and laptop, your data passes between them through free public relays, locked with a key only your devices have, so nobody else can read it.';
   $('#shareTip').hidden=false;
   if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
   addEventListener('beforeinstallprompt',e=>{e.preventDefault();BIP=e});
@@ -1776,13 +1776,17 @@ if(PWA){
 }
 
 /* ---------- link two devices: same data on phone and laptop ----------
-   The devices talk directly over an encrypted WebRTC connection. A free PeerJS server only introduces
-   them; on top of WebRTC's own encryption everything is sealed with a key that exists only in the link
-   code, so nothing in between can read it. Nothing is stored anywhere but on the two devices. */
-const LINKK='cashflow.link.v1';
-let LINK=LS.get(LINKK,null),PEER=null,CONN=null,LKEY=null,LROOM='',LST='off',LTIMER=0,LTICK=0,SENDT=0,SCAN=null,LFIRST=false,LRETRY=0;
+   Each device leaves its latest data, locked with a key made from the link code, on free public MQTT
+   relays (HiveMQ, with EMQX and Eclipse Mosquitto as backups), under a mailbox name also made from the
+   code. The other device picks it up there, at once if it's open or the next time it opens. Without
+   the code nobody can read it, and Unlink removes it. */
+const LINKK='cashflow.link.v1',BROKERS=['wss://broker.hivemq.com:8884/mqtt','wss://broker.emqx.io:8084/mqtt','wss://test.mosquitto.org:8081/mqtt'];
+let LINK=LS.get(LINKK,null),BK=[],LKEY=null,LTOPIC='',LSEC='',LST='off',SENDT=0,LWT=0,LST_T=0,SCAN=null,LFIRST=false,LWAIT=false,LHID=0,LQ=Promise.resolve(),LFORCE=false;
+const SEEN=new Set();
 if(LINK&&(typeof LINK.secret!=='string'||!/^[A-Z2-9]{16}$/.test(LINK.secret)||!/^[ab]$/.test(LINK.role)))LINK=null;
 if(LINK&&LINK.pending){LINK=null;LS.set(LINKK,null)}
+const newMe=()=>[...crypto.getRandomValues(new Uint8Array(8))].map(b=>'abcdefghijkmnpqrstuvwxyz23456789'[b&31]).join('');
+if(LINK&&!/^[a-z2-9]{8}$/.test(LINK.me||'')){LINK.me=newMe();LS.set(LINKK,LINK)}
 const saveLink=()=>LS.set(LINKK,LINK);
 const devName=()=>{const u=navigator.userAgent;return/iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?(/Mobile/.test(u)?'Android phone':'Android tablet'):/Macintosh|Mac OS X/.test(u)?(navigator.maxTouchPoints>1?'iPad':'Mac'):/Windows/.test(u)?'Windows PC':/CrOS/.test(u)?'Chromebook':'computer'};
 const IS_PHONE=/Android|iPhone|iPod/.test(navigator.userAgent)||matchMedia('(pointer:coarse) and (max-width:700px)').matches;
@@ -1793,12 +1797,16 @@ const fmtCode=c=>c.match(/.{4}/g).join('-');
 const cleanCode=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 const ago=ms=>{const s=(Date.now()-ms)/1000;return s<60?'just now':s<3600?`${Math.floor(s/60)} min ago`:s<86400?`${Math.floor(s/3600)} h ago`:(d=>fD(dn(d.getFullYear(),d.getMonth()+1,d.getDate()),1))(new Date(ms))};
 const loadScript=src=>new Promise((res,rej)=>{const sc=document.createElement('script');sc.src=src;sc.onload=res;sc.onerror=()=>rej(new Error('load '+src));document.head.append(sc)});
-const b64=u=>{let x='';for(let i=0;i<u.length;i+=0x8000)x+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(x)};
-const unb64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
 const sha=async x=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x)));
-async function derive(secret){const r=await sha('cashflow-room:'+secret);return{room:[...r.slice(0,12)].map(b=>b.toString(16).padStart(2,'0')).join(''),key:await crypto.subtle.importKey('raw',await sha('cashflow-key:'+secret),'AES-GCM',false,['encrypt','decrypt'])}}
-async function seal(o){const iv=crypto.getRandomValues(new Uint8Array(12)),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},LKEY,new TextEncoder().encode(JSON.stringify(o)))),all=new Uint8Array(12+ct.length);all.set(iv);all.set(ct,12);return b64(all)}
-async function unseal(x){const u=unb64(x);return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},LKEY,u.subarray(12))))}
+// The mailbox name and the key both come from the code. The key takes 200,000 hashing rounds to make,
+// so trying codes one by one against a copy taken from a relay is hopeless.
+async function derive(secret){const r=await sha('cashflow-sync-room:'+secret),base=await crypto.subtle.importKey('raw',new TextEncoder().encode(secret),'PBKDF2',false,['deriveKey']);
+  return{room:[...r.slice(0,16)].map(b=>b.toString(16).padStart(2,'0')).join(''),key:await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:new TextEncoder().encode('cashflow-sync-key-v3'),iterations:200000},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}}
+const gz=async(u,on)=>new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(on?new CompressionStream('gzip'):new DecompressionStream('gzip'))).arrayBuffer());
+// format byte (1 = gzip) + 12-byte nonce + AES-GCM ciphertext
+async function seal(o){let p=new TextEncoder().encode(JSON.stringify(o)),f=0;if(window.CompressionStream){try{p=await gz(p,1);f=1}catch(e){}}
+  const iv=crypto.getRandomValues(new Uint8Array(12)),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new Uint8Array([f])},LKEY,p)),all=new Uint8Array(13+ct.length);all[0]=f;all.set(iv,1);all.set(ct,13);return all}
+async function unseal(u){const f=u[0];if(f>1||u.length<30)throw new Error('format');let p=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(1,13),additionalData:new Uint8Array([f])},LKEY,u.subarray(13)));if(f===1)p=await gz(p,0);return JSON.parse(new TextDecoder().decode(p))}
 
 /* merging two devices' data: the same on both sides, so both end up identical */
 const cleanTx=l=>(Array.isArray(l)?l:[]).filter(t=>t&&typeof t==='object'&&Number.isFinite(t.d)&&Number.isFinite(t.a)&&typeof t.desc==='string').map(t=>{
@@ -1819,6 +1827,7 @@ function mergeStates(A,B){
   const fa=JSON.stringify([A.cur,A.cc,A.bud]),fb=JSON.stringify([B.cur,B.cc,B.bud]),nw=A.mod>B.mod||(A.mod===B.mod&&fa>=fb)?A:B,ol=nw===A?B:A;
   return{tx,rules:{...ol.rules,...nw.rules},cur:nw.cur||ol.cur,cc:nw.cc,bud:nw.bud,mod:Math.max(A.mod,B.mod),gone,nid:N+sids.size+1,sample:!tx.length&&A.sample&&B.sample};
 }
+const fph=x=>{let h1=0xdeadbeef,h2=0x41c6ce57;for(let i=0;i<x.length;i++){const c=x.charCodeAt(i);h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677)}h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);return(h2>>>0).toString(36)+(h1>>>0).toString(36)+'.'+x.length};
 const fpState=x=>JSON.stringify([keyed(x.tx).map(([k,t])=>k+sig(t)).sort(),x.rules,x.cur,x.cc,x.bud]);
 function applyMerged(M){
   const mine=stateOf(),was=new Set(keyed(mine.tx).map(e=>e[0])),now=new Set(keyed(M.tx).map(e=>e[0]));
@@ -1831,89 +1840,131 @@ function applyMerged(M){
   return{changed,added,removed};
 }
 
-/* connection */
+/* relays: a minimal MQTT 3.1.1 client over secure WebSockets */
+const TE=new TextEncoder();
+const mStr=x=>{const b=TE.encode(x);return[b.length>>8,b.length&255,...b]};
+const mLen=n=>{const o=[];do{let d=n%128;n=Math.floor(n/128);if(n)d|=128;o.push(d)}while(n);return o};
+const mPkt=(h,body)=>{const b=body instanceof Uint8Array?body:Uint8Array.from(body),hd=[h,...mLen(b.length)],o=new Uint8Array(hd.length+b.length);o.set(hd);o.set(b,hd.length);return o};
+function mPub(c,topic,data,retain){const t=mStr(topic),b=new Uint8Array(t.length+data.length);b.set(t);b.set(data,t.length);try{c.ws.send(mPkt(0x30|(retain?1:0),b))}catch(e){}}
+const myTopic=()=>`${LTOPIC}/${LINK.me}`;
 function linkStatus(st){LST=st;linkUI();linkDlgStatus()}
+function relayStatus(){
+  if(!LINK)return;const up=BK.some(c=>c.up);
+  if(LINK.pending){if(!up&&navigator.onLine===false)linkStatus('offline');else if(LST!=='wait')linkStatus('wait');return}
+  const st=up?'on':navigator.onLine===false?'offline':'retry';
+  if(st==='on'){clearTimeout(LST_T);if(LST!=='on')linkStatus('on')}
+  // give the relays a few seconds before saying they can't be reached
+  else if(LST==='on'||LST==='connecting'||LST==='off'){if(LST!=='connecting')linkStatus('connecting');clearTimeout(LST_T);LST_T=setTimeout(()=>{if(LINK&&!BK.some(c=>c.up))linkStatus(navigator.onLine===false?'offline':'retry')},12000)}
+  else if(LST!==st)linkStatus(st);
+}
+const lq=fn=>(LQ=LQ.then(fn).catch(()=>{}));
 async function linkStart(){
   if(!PWA||!LINK)return;
-  if(!LTIMER)LTIMER=setInterval(()=>{LTICK++;if(!LINK||document.visibilityState!=='visible'||(CONN&&CONN.open))return;if(LINK.pending?LINK.role==='b':LTICK%5===0)linkTry()},4000);
-  try{if(!window.Peer)await loadScript('peerjs.min.js');const d=await derive(LINK.secret);LKEY=d.key;LROOM=d.room}catch(e){linkStatus('offline');return}
+  if(LSEC!==LINK.secret){try{const d=await derive(LINK.secret);LKEY=d.key;LTOPIC='cashflow-sync/'+d.room;LSEC=LINK.secret}catch(e){linkStatus('error');return}}
   if(!LINK)return;
-  if(PEER&&!PEER.destroyed){if(PEER.disconnected){try{PEER.reconnect()}catch(e){}}else linkTry();return}
-  linkStatus('looking');
-  const p=PEER=new window.Peer(`cashflow-${LROOM}-${LINK.role}`,{debug:0});
-  p.on('open',()=>{if(PEER===p){LRETRY=0;linkTry()}});
-  p.on('connection',c=>{if(PEER===p)attach(c)});
-  p.on('disconnected',()=>{if(PEER===p&&!p.destroyed)setTimeout(()=>{if(PEER===p&&!p.destroyed&&p.disconnected)try{p.reconnect()}catch(e){}},3000)});
-  p.on('error',e=>{if(PEER!==p)return;const t=e&&e.type;
-    if(t==='peer-unavailable'){if(!(CONN&&CONN.open))linkStatus('away')}
-    else if(t==='unavailable-id'){try{p.destroy()}catch(x){}PEER=null;if(++LRETRY<=6){linkStatus('looking');setTimeout(linkStart,5000)}else linkStatus('dup')}
-    else if(['network','server-error','socket-error','socket-closed','browser-incompatible'].includes(t))linkStatus(t==='browser-incompatible'?'error':'offline');
-    else linkStatus('error')});
+  for(const c of BK)brokerClose(c);
+  BK=BROKERS.map(url=>({url,tries:0}));BK.forEach(brokerOpen);
+  if(!LINK.pending)relayStatus();else linkStatus('wait');
 }
-function linkTry(){
-  if(!LINK||!PEER||PEER.destroyed||PEER.disconnected||!PEER.open)return;
-  if(CONN&&CONN.open){sendState(true);return}
-  attach(PEER.connect(`cashflow-${LROOM}-${LINK.role==='a'?'b':'a'}`,{reliable:true,serialization:'raw',metadata:{from:LINK.role}}));
+function brokerOpen(c){
+  if(!LINK)return;
+  let ws;try{ws=c.ws=new WebSocket(c.url,'mqtt')}catch(e){return brokerRetry(c)}
+  ws.binaryType='arraybuffer';c.up=false;c.buf=new Uint8Array(0);c.last=Date.now();
+  ws.onopen=()=>{if(c.ws!==ws)return;ws.send(mPkt(0x10,[...mStr('MQTT'),4,2,0,60,...mStr('cf'+newMe()+newMe().slice(0,6))]))};
+  ws.onmessage=e=>{if(c.ws!==ws)return;c.last=Date.now();const a=new Uint8Array(e.data),n=new Uint8Array(c.buf.length+a.length);n.set(c.buf);n.set(a,c.buf.length);c.buf=n;
+    for(;;){const b=c.buf;if(b.length<2)break;let len=0,mul=1,i=1,d;do{if(i>=b.length)return;d=b[i++];len+=(d&127)*mul;mul*=128}while(d&128);
+      if(b.length<i+len)break;const type=b[0]>>4,fl=b[0]&15,body=b.subarray(i,i+len);c.buf=b.slice(i+len);
+      if(type===2){if(body[1]!==0){ws.close();return}c.up=true;c.tries=0;ws.send(mPkt(0x82,[0,1,...mStr(LTOPIC+'/+'),0]));brokerUp(c)}
+      else if(type===3){const tl=(body[0]<<8)|body[1];let q=2+tl;if(fl&6)q+=2;fromRelay(new TextDecoder().decode(body.subarray(2,2+tl)),body.slice(q))}}};
+  const down=()=>{if(c.ws!==ws)return;c.ws=null;c.up=false;clearInterval(c.ping);relayStatus();brokerRetry(c)};
+  ws.onclose=down;ws.onerror=()=>{try{ws.close()}catch(e){}down()};
+  clearInterval(c.ping);c.ping=setInterval(()=>{if(c.ws!==ws)return clearInterval(c.ping);if(Date.now()-c.last>100000){try{ws.close()}catch(e){}down();return}if(c.up)try{ws.send(Uint8Array.of(0xc0,0))}catch(e){}},40000);
 }
-function linkStop(){clearInterval(LTIMER);LTIMER=0;clearTimeout(SENDT);try{CONN&&CONN.close()}catch(e){}CONN=null;try{PEER&&PEER.destroy()}catch(e){}PEER=null;LST='off'}
-function attach(c){
-  if(!c)return;
-  c.on('open',()=>{
-    if(CONN&&CONN!==c&&CONN.open){const fromA=x=>!!(x.metadata&&x.metadata.from==='a');if(!(fromA(c)&&!fromA(CONN))){try{c.close()}catch(e){}return}try{CONN.close()}catch(e){}}
-    CONN=c;linkStatus('on');lsend({t:'hi',v:1,dev:devName()});sendState(true);
-  });
-  c.on('data',d=>{if(c===CONN&&typeof d==='string')lrecv(d)});
-  c.on('close',()=>{if(CONN===c){CONN=null;if(LINK)linkStatus('away')}});
-  c.on('error',()=>{});
+function brokerRetry(c){clearTimeout(c.rt);if(!LINK||!BK.includes(c))return;c.rt=setTimeout(()=>{if(LINK&&BK.includes(c)&&!c.ws)brokerOpen(c)},Math.min(120000,3000*2**Math.min(c.tries++,6)))}
+function brokerClose(c){clearTimeout(c.rt);clearInterval(c.ping);const ws=c.ws;c.ws=null;c.up=false;if(ws)try{ws.close()}catch(e){}}
+// On reaching a relay: say hello with this device's data, after the other device's waiting copy has arrived and been merged.
+function brokerUp(c){
+  relayStatus();if(!LINK)return;
+  if(LINK.pending){if(LINK.role==='b'){lq(()=>pubTo([c]));clearTimeout(LWT);LWT=setTimeout(()=>{if(LINK&&LINK.pending){LWAIT=true;linkDlgStatus()}},25000)}return}
+  setTimeout(()=>lq(()=>pubTo([c])),1500);
 }
-async function lsend(o){if(!CONN||!CONN.open||!LKEY)return;const c=CONN,x=await seal(o),id=Math.random().toString(36).slice(2,10),n=Math.max(1,Math.ceil(x.length/15000));for(let i=0;i<n;i++){if(!c.open)return;c.send(JSON.stringify({m:id,i,n,p:x.slice(i*15000,(i+1)*15000)}))}}
-const PARTS=new Map();
-async function lrecv(raw){
-  let o;try{o=JSON.parse(raw)}catch(e){return}
-  if(!o||typeof o.m!=='string'||!(o.n>0&&o.n<5000)||!(o.i>=0&&o.i<o.n)||typeof o.p!=='string')return;
-  let b=PARTS.get(o.m);if(!b){if(PARTS.size>20)PARTS.clear();b={n:o.n,got:0,p:[]};PARTS.set(o.m,b)}
-  if(b.p[o.i]==null){b.p[o.i]=o.p;b.got++}if(b.got<b.n)return;PARTS.delete(o.m);
-  let m;try{m=await unseal(b.p.join(''))}catch(e){linkStatus('bad');return}
-  onMsg(m);
+function fromRelay(topic,data){
+  if(!LINK||!topic.startsWith(LTOPIC+'/')||topic.slice(LTOPIC.length+1)===LINK.me||data.length<30)return;
+  const id=[...data.subarray(1,13)].join('.');if(SEEN.has(id))return;SEEN.add(id);
+  lq(async()=>{let o;try{o=await unseal(data)}catch(e){return}onMsg(o)});
 }
-function sendState(now){clearTimeout(SENDT);SENDT=setTimeout(()=>lsend({t:'state',s:stateOf()}),now?0:1200)}
-function linkChanged(){if(LINK&&CONN&&CONN.open)sendState(false)}
+async function pubTo(list,o){
+  if(!LINK||!LKEY)return false;list=list.filter(c=>c.up);if(!list.length)return false;
+  const topic=myTopic(),st=o?null:stateOf(),fp=o?'':fph(fpState(st));
+  const body=await seal(o||{t:'state',v:3,dev:devName(),me:LINK.me,s:st});
+  if(body.length>9e5){if(LINK)linkStatus('big');return false}
+  list.forEach(c=>mPub(c,topic,body,true));
+  if(!o&&LINK){LINK.sent=fp;if(!LINK.pending)LINK.last=Date.now();saveLink();linkUI()}
+  return true;
+}
+function pubState(o={},delay=1500){LFORCE=LFORCE||!!o.force;clearTimeout(SENDT);SENDT=setTimeout(()=>lq(doPub),delay)}
+async function doPub(){
+  if(!LINK||LINK.pending)return;const force=LFORCE;LFORCE=false;
+  if(!force&&fph(fpState(stateOf()))===LINK.sent)return;
+  if(!await pubTo(BK)){LFORCE=LFORCE||force;clearTimeout(SENDT);SENDT=setTimeout(()=>lq(doPub),15000)}
+}
+function linkStop(){clearTimeout(SENDT);clearTimeout(LWT);clearTimeout(LST_T);for(const c of BK)brokerClose(c);BK=[];LFORCE=false;LWAIT=false;LST='off'}
+// One-off visit to every relay to leave or clear mailboxes, separate from the live connections.
+function relayOnce(msgs,timeout=15000){
+  return Promise.all(BROKERS.map(url=>new Promise(res=>{let ws,t;const end=()=>{clearTimeout(t);try{ws&&ws.close()}catch(e){}res()};t=setTimeout(end,timeout);
+    try{ws=new WebSocket(url,'mqtt')}catch(e){return end()}ws.binaryType='arraybuffer';ws.onerror=end;
+    ws.onopen=()=>ws.send(mPkt(0x10,[...mStr('MQTT'),4,2,0,30,...mStr('cf'+newMe()+newMe().slice(0,6))]));
+    ws.onmessage=e=>{const a=new Uint8Array(e.data);if(a[0]>>4!==2)return;if(a[3]!==0)return end();for(const[tp,d]of msgs){const ts=mStr(tp),b=new Uint8Array(ts.length+d.length);b.set(ts);b.set(d,ts.length);ws.send(mPkt(0x31,b))}setTimeout(end,1000)}})));
+}
+// Ending the link: replace this device's data on the relays with a note for the other device. When
+// that device sees the note, it clears both mailboxes.
+async function linkBye(){if(!LINK||!LKEY)return;const topic=myTopic(),body=await seal({t:'bye',v:3,me:LINK.me});return relayOnce([[topic,body]])}
+function linkChanged(){if(LINK&&!LINK.pending&&LTOPIC)pubState({})}
 function onMsg(m){
-  if(!m||typeof m!=='object'||!LINK)return;
-  if(m.t==='bye'){const o=LINK.other;linkStop();LINK=null;saveLink();renderData();toast(`Your ${o||'other device'} unlinked. Each device keeps its own copy.`);return}
-  if(m.t==='hi'){LINK.other=String(m.dev||'device').replace(/[^\w .-]/g,'').slice(0,30)||'device';LINK.pending=false;saveLink();renderData();linkDlgStatus();return}
-  if(m.t==='state'&&m.s&&typeof m.s==='object'){
-    LINK.pending=false;
-    const r=applyMerged(mergeStates(cleanState(stateOf()),cleanState(m.s)));
-    LINK.last=Date.now();saveLink();renderData();
-    if(LFIRST){LFIRST=false;if($('#linkDlg').open)$('#linkDlg').close();toast(`Linked with your ${otherName()}. ${S.sample?'Import a bank file on either device and it shows up on both.':`Both now have the same ${S.tx.length.toLocaleString('en-US')} transactions.`}`)}
-    else if(r.changed&&(r.added||r.removed))toast(`Synced with your ${LINK.other}: ${r.added?`${r.added} new`:''}${r.added&&r.removed?', ':''}${r.removed?`${r.removed} removed`:''}.`);
-  }
+  if(!m||typeof m!=='object'||!LINK||m.me===LINK.me)return;
+  if(m.t==='bye'){if(LINK.pending)return;const o=LINK.other;
+    // clear both mailboxes on the relays, then stop
+    const clear=[[myTopic(),new Uint8Array(0)]];if(typeof m.me==='string'&&/^[a-z2-9]{8}$/.test(m.me))clear.push([`${LTOPIC}/${m.me}`,new Uint8Array(0)]);
+    linkStop();LINK=null;saveLink();renderData();relayOnce(clear);toast(`Your ${o||'other device'} unlinked. Each device keeps its own copy.`);return}
+  if(m.t!=='state'||!m.s||typeof m.s!=='object')return;
+  const theirs=cleanState(m.s);
+  LINK.pending=false;clearTimeout(LWT);LWAIT=false;
+  LINK.other=String(m.dev||'device').replace(/[^\w .-]/g,'').slice(0,30)||'device';
+  const r=applyMerged(mergeStates(cleanState(stateOf()),theirs)),fp=fpState(stateOf());
+  LINK.last=LINK.recv=Date.now();saveLink();
+  // reply when the other device is missing something, or this device's waiting copy is out of date
+  if(fp!==fpState(theirs)||fph(fp)!==LINK.sent)pubState({force:true},400);
+  relayStatus();renderData();linkDlgStatus();
+  if(LFIRST){LFIRST=false;if($('#linkDlg').open)$('#linkDlg').close();toast(`Linked with your ${otherName()}. ${S.sample?'Import a bank file on either device and it shows up on both.':`Both now have the same ${S.tx.length.toLocaleString('en-US')} transactions.`}`)}
+  else if(r.changed&&(r.added||r.removed))toast(`Synced with your ${LINK.other}: ${r.added?`${r.added} new`:''}${r.added&&r.removed?', ':''}${r.removed?`${r.removed} removed`:''}.`);
+  else if(r.changed)toast(`Synced changes from your ${LINK.other}.`);
 }
 
 /* link UI */
-const STXT={looking:()=>`Looking for your ${otherName()}…`,on:()=>`Connected to your ${otherName()}. Changes sync right away.`,away:()=>`Your ${otherName()} isn't open right now. Open Cashflow on both and they catch up.`,offline:()=>'Can\'t reach the internet, so syncing is paused.',dup:()=>'Cashflow is open in another tab or window on this device, so syncing runs there.',bad:()=>'The other device sent something this one can\'t read. Unlink and link again.',error:()=>'Syncing hit a problem. It will keep trying.',off:()=>'Not connected.'};
-const SCLS={on:'on',looking:'wait',away:'',offline:'bad',dup:'',bad:'bad',error:'bad',off:''};
+const STXT={connecting:()=>'Connecting…',wait:()=>'Connecting…',on:()=>`Sync is on. Changes reach your ${otherName()} within seconds while Cashflow is open there, or the next time it opens.`,offline:()=>'You\'re offline, so syncing is paused. It picks up again when you\'re back online.',retry:()=>'Can\'t reach the sync relays from this network right now. Still trying…',big:()=>'Your data is too large for the free relays to carry. Use Save a backup to move it instead.',error:()=>'This browser can\'t sync. Try Chrome or Samsung Internet.',off:()=>'Not connected.'};
+const SCLS={on:'on',connecting:'wait',wait:'wait',offline:'bad',retry:'bad',big:'bad',error:'bad',off:''};
 function linkUI(){
   const box=$('#linkBox');if(!box)return;box.hidden=!PWA;$('#linkNote').hidden=!PWA;if(!PWA)return;
   const body=$('#linkBody');
   if(!LINK||LINK.pending){
     const show=`<button class="btn ${IS_PHONE?'ghost':'pri'}" data-lshow>Show a link code</button>`,join=`<button class="btn ${IS_PHONE?'pri':'ghost'}" data-ljoin>Scan or enter a code</button>`;
-    body.innerHTML=`<p class="fine" style="margin:0 0 14px">Link this ${IS_PHONE?'phone':'computer'} with your ${IS_PHONE?'laptop':'phone'} and both keep the same transactions, categories and budgets. Import on your laptop, check it on your phone. The data goes straight between your devices, encrypted, with no account and no copy on a server.</p><div class="actions">${IS_PHONE?join+show:show+join}</div>`;
+    body.innerHTML=`<p class="fine" style="margin:0 0 14px">Link this ${IS_PHONE?'phone':'computer'} with your ${IS_PHONE?'laptop':'phone'} and both keep the same transactions, categories and budgets. Import on your laptop, check it on your phone. No account needed. Your data travels through free public relays, locked with a key only your two devices have, so nobody else can read it. A locked copy waits there until your other device picks it up, and Unlink removes it.</p><div class="actions">${IS_PHONE?join+show:show+join}</div>`;
     return;
   }
   body.innerHTML=`<p style="margin:0"><b>Linked with your ${esc(LINK.other||'other device')}</b><span class="dim">${LINK.last?` · last synced ${esc(ago(LINK.last))}`:''}</span></p><p class="lst ${SCLS[LST]||''}"><i></i><span>${esc((STXT[LST]||STXT.off)())}</span></p><div class="actions" style="margin-top:14px"><button class="btn ghost" data-lsync>Sync now</button><button class="btn ghost" data-lunlink>Unlink</button></div>`;
 }
 function linkDlgStatus(){
   const el=$('#linkMsg');if(!el||!LINK)return;
-  let t,c;
+  let t,c='wait';
   if(!LINK.pending){t=`Linked with your ${LINK.other}. Syncing…`;c='on'}
-  else if(LINK.role==='a'){t=LST==='offline'?STXT.offline():LST==='dup'?STXT.dup():'Waiting for your other device…';c=LST==='offline'?'bad':'wait'}
-  else{t=LST==='offline'?STXT.offline():LST==='away'?'Can\'t find the other device yet. Make sure Cashflow is open there, showing this code. Still trying…':'Connecting…';c=LST==='offline'?'bad':'wait'}
+  else if(['offline','retry','error'].includes(LST)){t=STXT[LST]();c='bad'}
+  else if(LINK.role==='a')t=`Waiting for your ${otherName()}…`;
+  else if(LWAIT)t=`Still waiting for your ${otherName()}. Make sure Cashflow is open there and still showing the code.`;
+  else t='Connecting…';
   el.className='lst '+c;el.innerHTML=`<i></i><span>${esc(t)}</span>`;
 }
 async function showCode(){
-  linkStop();LINK={secret:newSecret(),role:'a',pending:true};LFIRST=true;saveLink();
+  linkStop();LINK={secret:newSecret(),role:'a',pending:true,me:newMe()};LFIRST=true;saveLink();
   const url=`${location.origin}${location.pathname}#link=${LINK.secret}`;
   $('#linkT').textContent='Link your phone';
   $('#linkDB').innerHTML=`<div class="qrwrap"><div class="qr" id="qrBox" aria-label="Link code as a QR code" role="img"></div><div><p style="margin:0 0 8px"><b>On your phone, point the camera at this code.</b> Or open Cashflow there, go to <b>Your data</b>, tap <b>Scan or enter a code</b> and type:</p><p class="code">${fmtCode(LINK.secret)}</p></div></div><p class="lst wait" id="linkMsg"><i></i><span>Getting ready…</span></p><p class="fine" style="margin:0">Keep this open until your phone says it's linked. Anyone with this code could link to your data, so only use it on your own devices.</p>`;
@@ -1931,9 +1982,9 @@ function joinLink(code){
   const c=cleanCode(code);
   if(!/^[A-Z2-9]{16}$/.test(c)){const m=$('#joinMsg');if(m){m.hidden=false;m.className='lst bad';m.innerHTML='<i></i><span>That code should be 16 letters and numbers, like ABCD-EFGH-JKLM-NPQR.</span>'}return}
   if(LINK&&!LINK.pending&&LINK.secret===c){toast(`Already linked with your ${LINK.other}.`);return}
-  scanStop();linkStop();LINK={secret:c,role:'b',pending:true};LFIRST=true;saveLink();
+  scanStop();linkStop();LINK={secret:c,role:'b',pending:true,me:newMe()};LFIRST=true;saveLink();
   $('#linkT').textContent='Linking…';
-  $('#linkDB').innerHTML=`<p class="lst wait" id="linkMsg"><i></i><span>Connecting…</span></p><p class="fine" style="margin:0">Keep Cashflow open on both devices for a moment.</p>`;
+  $('#linkDB').innerHTML=`<p class="lst wait" id="linkMsg"><i></i><span>Connecting…</span></p><p class="fine" style="margin:0">Keep the code showing on your other device for a moment.</p>`;
   if(!$('#linkDlg').open)openDlg($('#linkDlg'));
   linkStart();
 }
@@ -1946,17 +1997,22 @@ async function scanStart(){
   const tick=async()=>{if(!SCAN||!SCAN.on)return;try{for(const r of await bd.detect(v)){const m=String(r.rawValue||'').match(/#link=([A-Za-z0-9-]{16,24})/);if(m){joinLink(m[1]);return}}}catch(e){}setTimeout(tick,250)};tick();
 }
 function scanStop(){if(SCAN){SCAN.on=false;SCAN.st.getTracks().forEach(t=>t.stop());SCAN=null}const v=$('#scanV');if(v)v.hidden=true}
-async function unlink(){const o=LINK&&LINK.other;if(CONN&&CONN.open){try{await lsend({t:'bye'});await new Promise(r=>setTimeout(r,400))}catch(e){}}linkStop();LINK=null;saveLink();renderData();toast(`Unlinked${o?` from your ${o}`:''}. Each device keeps its own copy.`)}
+async function unlink(){
+  const o=LINK&&LINK.other,bye=linkBye();
+  linkStop();LINK=null;saveLink();renderData();toast(`Unlinked${o?` from your ${o}`:''}. Each device keeps its own copy.`);try{await bye}catch(e){}
+}
 $('#linkBody').addEventListener('click',e=>{
   if(e.target.closest('[data-lshow]'))showCode();
   else if(e.target.closest('[data-ljoin]'))openJoin();
-  else if(e.target.closest('[data-lsync]')){if(!PEER||PEER.destroyed)linkStart();else if(CONN&&CONN.open)sendState(true);else{linkStatus('looking');linkTry()}}
+  else if(e.target.closest('[data-lsync]')){linkStart();toast(`Reconnecting and sending your latest changes to your ${otherName()}.`)}
   else if(e.target.closest('[data-lunlink]'))unlink();
 });
 $('#linkDlg').addEventListener('click',e=>{if(e.target.closest('[data-dclose]')||e.target===e.currentTarget)e.currentTarget.close();else if(e.target.closest('[data-lscan]')){e.target.closest('[data-lscan]').hidden=true;scanStart()}});
 $('#linkDlg').addEventListener('submit',e=>{if(e.target.id!=='joinF')return;e.preventDefault();joinLink($('#joinC').value)});
 $('#linkDlg').addEventListener('close',()=>{scanStop();if(LINK&&LINK.pending){linkStop();LINK=null;saveLink();linkUI()}});
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&LINK&&!LINK.pending){if(!PEER||PEER.destroyed)linkStart();else if(!(CONN&&CONN.open))linkTry();linkUI()}});
+// Phones drop background connections, so reconnect when the app comes back to the front.
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){LHID=Date.now();return}if(!LINK)return;if(!BK.some(c=>c.up)||Date.now()-LHID>20000)linkStart();linkUI()});
+addEventListener('online',()=>{if(LINK&&!BK.some(c=>c.up))linkStart()});
 
 /* ---------- start ---------- */
 const fixedN=load();

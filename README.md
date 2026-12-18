@@ -8,7 +8,13 @@ A personal finance dashboard that runs entirely in your browser. Import the CSV,
 - recurring charges, when they're next due and price increases
 - a calendar of spending, projections and ideas for saving
 
-Your files are read on your own device and kept in that browser's storage. Nothing is uploaded and there is no account. To move your data to another device, use **Save a backup** and open the file there.
+Your files are read on your own device and kept in that browser's storage. There is no account, and nothing is uploaded unless you link two devices.
+
+## Same data on your phone and laptop
+
+On your laptop, go to **Your data** → **Show a link code**. On your phone, open Cashflow, go to **Your data** → **Scan or enter a code**, and scan the QR code or type the code. From then on, both devices keep the same transactions, categories, rules and budgets.
+
+The devices don't need to be open at the same time. Each one leaves its latest data on free public MQTT relays (HiveMQ, with EMQX and Eclipse Mosquitto as backups), locked with AES-256 using a key made from the link code, and the other device picks it up there. Without the code nobody can read it. **Unlink** removes it from the relays. You can also move data with **Save a backup** and open the file on the other device.
 
 ## Install it as an app
 
